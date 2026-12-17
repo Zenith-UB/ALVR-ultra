@@ -1,0 +1,205 @@
+diff --git a/alvr/dashboard/src/dashboard/components/settings.rs b/alvr/dashboard/src/dashboard/components/settings.rs
+index ac52bf7..92f5341 100644
+--- a/alvr/dashboard/src/dashboard/components/settings.rs
++++ b/alvr/dashboard/src/dashboard/components/settings.rs
+@@ -24,6 +24,7 @@ struct TopLevelEntry {
+ 
+ pub struct SettingsTab {
+     selected_top_tab_id: String,
++    quality_profile_preset: PresetControl,
+     resolution_preset: PresetControl,
+     framerate_preset: PresetControl,
+     encoder_preset: PresetControl,
+@@ -69,6 +70,7 @@ impl SettingsTab {
+ 
+         Self {
+             selected_top_tab_id: "presets".into(),
++            quality_profile_preset: PresetControl::new(builtin_schema::quality_profile_schema()),
+             resolution_preset: PresetControl::new(builtin_schema::resolution_schema()),
+             framerate_preset: PresetControl::new(builtin_schema::framerate_schema()),
+             encoder_preset: PresetControl::new(builtin_schema::encoder_preset_schema()),
+@@ -89,6 +91,8 @@ impl SettingsTab {
+     pub fn update_session(&mut self, session_settings: &SessionSettings) {
+         let settings_json = json::to_value(session_settings).unwrap();
+ 
++        self.quality_profile_preset
++            .update_session_settings(&settings_json);
+         self.resolution_preset
+             .update_session_settings(&settings_json);
+         self.framerate_preset
+@@ -153,6 +157,9 @@ impl SettingsTab {
+                         .num_columns(2)
+                         .min_col_width(MIN_COLUMN_SIZE)
+                         .show(ui, |ui| {
++                            path_value_pairs.extend(self.quality_profile_preset.ui(ui));
++                            ui.end_row();
++
+                             path_value_pairs.extend(self.resolution_preset.ui(ui));
+                             ui.end_row();
+ 
+diff --git a/alvr/dashboard/src/dashboard/components/settings_controls/presets/builtin_schema.rs b/alvr/dashboard/src/dashboard/components/settings_controls/presets/builtin_schema.rs
+index de63b6b..f398386 100644
+--- a/alvr/dashboard/src/dashboard/components/settings_controls/presets/builtin_schema.rs
++++ b/alvr/dashboard/src/dashboard/components/settings_controls/presets/builtin_schema.rs
+@@ -137,7 +137,7 @@ H264 encoding is currently NOT supported on Intel ARC GPUs on Windows."
+                 content: None,
+             })
+             .collect(),
+-        default_option_display_name: "H264".into(),
++        default_option_display_name: "HEVC".into(),
+         gui: ChoiceControlType::ButtonGroup,
+     })
+ }
+@@ -498,3 +498,89 @@ pub fn eye_face_tracking_schema() -> PresetSchemaNode {
+         gui: ChoiceControlType::ButtonGroup,
+     })
+ }
++
++pub fn quality_profile_schema() -> PresetSchemaNode {
++    const V: &str = "session_settings.video";
++    // (name, codec, 10-bit, nvenc preset, amd/intel preset, nvenc multipass, adaptive?, max Mbps, max net latency ms)
++    let profiles = [
++        ("Extreme", "Hevc", true, "P6", "Quality", "FullResolution", true, 800, 5),
++        ("Ultra", "Hevc", true, "P5", "Quality", "QuarterResolution", true, 500, 6),
++        ("Balanced", "Hevc", true, "P4", "Balanced", "QuarterResolution", true, 400, 6),
++        ("Compatibility", "H264", false, "P1", "Speed", "Disabled", false, 30, 8),
++    ];
++
++    PresetSchemaNode::HigherOrderChoice(HigherOrderChoiceSchema {
++        name: "Quality profile".into(),
++        strings: [(
++            "help".into(),
++            "One-click bundle of codec, color depth, encoder quality and bitrate. Extreme and Ultra need a recent GPU \
++(NVIDIA RTX 30xx/40xx recommended) and a headset with HEVC 10-bit decoding (e.g. Quest 3) and a strong Wi-Fi 6/6E link. \
++Extreme pushes encoder quality and bitrate as far as they go and may add latency or stutter on weaker setups. Use Compatibility if you see black screens, stutter or decoding errors. Settings you changed afterwards \
++(resolution, foveation, etc.) are not touched."
++                .into(),
++        )]
++        .into_iter()
++        .collect(),
++        flags: ["steamvr-restart".into()].into_iter().collect(),
++        options: profiles
++            .into_iter()
++            .map(
++                |(name, codec, ten_bit, nv, other, multi_pass, adaptive, mbps, latency)| {
++                    let mut modifiers = vec![
++                        string_modifier(&format!("{V}.preferred_codec.variant"), codec),
++                        bool_modifier(&format!("{V}.encoder_config.use_10bit.set"), true),
++                        bool_modifier(&format!("{V}.encoder_config.use_10bit.content"), ten_bit),
++                        string_modifier(
++                            &format!("{V}.encoder_config.nvenc.quality_preset.variant"),
++                            nv,
++                        ),
++                        string_modifier(
++                            &format!("{V}.encoder_config.quality_preset.variant"),
++                            other,
++                        ),
++                        string_modifier(
++                            &format!("{V}.encoder_config.nvenc.multi_pass.variant"),
++                            multi_pass,
++                        ),
++                    ];
++                    if adaptive {
++                        modifiers.extend([
++                            string_modifier(&format!("{V}.bitrate.mode.variant"), "Adaptive"),
++                            bool_modifier(
++                                &format!("{V}.bitrate.mode.Adaptive.max_throughput_mbps.enabled"),
++                                true,
++                            ),
++                            num_modifier(
++                                &format!("{V}.bitrate.mode.Adaptive.max_throughput_mbps.content"),
++                                &mbps.to_string(),
++                            ),
++                            bool_modifier(
++                                &format!("{V}.bitrate.mode.Adaptive.max_network_latency_ms.enabled"),
++                                true,
++                            ),
++                            num_modifier(
++                                &format!("{V}.bitrate.mode.Adaptive.max_network_latency_ms.content"),
++                                &latency.to_string(),
++                            ),
++                        ]);
++                    } else {
++                        modifiers.extend([
++                            string_modifier(&format!("{V}.bitrate.mode.variant"), "ConstantMbps"),
++                            num_modifier(
++                                &format!("{V}.bitrate.mode.ConstantMbps"),
++                                &mbps.to_string(),
++                            ),
++                        ]);
++                    }
++                    HigherOrderChoiceOption {
++                        display_name: name.into(),
++                        modifiers,
++                        content: None,
++                    }
++                },
++            )
++            .collect(),
++        default_option_display_name: "Balanced".into(),
++        gui: ChoiceControlType::ButtonGroup,
++    })
++}
+diff --git a/alvr/session/src/settings.rs b/alvr/session/src/settings.rs
+index 092ac25..2ec58fe 100644
+--- a/alvr/session/src/settings.rs
++++ b/alvr/session/src/settings.rs
+@@ -1744,16 +1744,16 @@ pub fn session_settings_default() -> SettingsDefault {
+                         gui_collapsed: true,
+                         saturation_multiplier: 0.95,
+                         max_throughput_mbps: SwitchDefault {
+-                            enabled: false,
+-                            content: 100,
++                            enabled: true,
++                            content: 400,
+                         },
+                         min_throughput_mbps: SwitchDefault {
+                             enabled: false,
+                             content: 5,
+                         },
+                         max_network_latency_ms: SwitchDefault {
+-                            enabled: false,
+-                            content: 8,
++                            enabled: true,
++                            content: 6,
+                         },
+                         encoder_latency_limiter: SwitchDefault {
+                             enabled: true,
+@@ -1771,7 +1771,7 @@ pub fn session_settings_default() -> SettingsDefault {
+                             },
+                         },
+                     },
+-                    variant: BitrateModeDefaultVariant::ConstantMbps,
++                    variant: BitrateModeDefaultVariant::Adaptive,
+                 },
+                 adapt_to_framerate: SwitchDefault {
+                     enabled: false,
+@@ -1783,7 +1783,7 @@ pub fn session_settings_default() -> SettingsDefault {
+                 image_corruption_fix: false,
+             },
+             preferred_codec: CodecTypeDefault {
+-                variant: CodecTypeDefaultVariant::H264,
++                variant: CodecTypeDefaultVariant::Hevc,
+             },
+             encoder_config: EncoderConfigDefault {
+                 gui_collapsed: true,
+@@ -1798,8 +1798,8 @@ pub fn session_settings_default() -> SettingsDefault {
+                     variant: EntropyCodingDefaultVariant::Cavlc,
+                 },
+                 use_10bit: OptionalDefault {
+-                    set: false,
+-                    content: false,
++                    set: true,
++                    content: true,
+                 },
+                 encoding_gamma: OptionalDefault {
+                     set: false,
+@@ -1817,7 +1817,7 @@ pub fn session_settings_default() -> SettingsDefault {
+                 nvenc: NvencConfigDefault {
+                     gui_collapsed: true,
+                     quality_preset: EncoderQualityPresetNvidiaDefault {
+-                        variant: EncoderQualityPresetNvidiaDefaultVariant::P1,
++                        variant: EncoderQualityPresetNvidiaDefaultVariant::P4,
+                     },
+                     tuning_preset: NvencTuningPresetDefault {
+                         variant: NvencTuningPresetDefaultVariant::LowLatency,
