@@ -42,3 +42,46 @@ jobs:
         with:
           name: Patched ALVR Windows
           path: ./artifacts/*
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Apply quality-profile patch
+        run: git apply --whitespace=nowarn alvr-ultra-defaults.patch
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platforms;android-32"
+
+      - uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r26b
+
+      - name: Prepare deps
+        env:
+          RUST_BACKTRACE: 1
+        run: cargo xtask prepare-deps --platform android
+
+      - name: Build client
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        working-directory: ./alvr/client_openxr
+        run: cargo xtask build-client
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: Patched ALVR Quest APK
+          path: ./build/alvr_client_android/alvr_client_android.apk
