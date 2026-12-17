@@ -1,0 +1,44 @@
+name: Build patched ALVR streamer (Windows)
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Apply quality-profile patch
+        shell: bash
+        run: git apply --whitespace=nowarn alvr-ultra-defaults.patch
+
+      - uses: crazy-max/ghaction-chocolatey@v4
+        with:
+          args: install zip unzip pkgconfiglite
+
+      - name: Prepare deps
+        env:
+          RUST_BACKTRACE: 1
+        run: cargo xtask prepare-deps --platform windows
+
+      - name: Build and package ALVR (.zip)
+        env:
+          RUST_BACKTRACE: 1
+        run: |
+          mkdir artifacts/
+          cargo xtask build-streamer --platform windows --ci
+          zip -r9X artifacts/alvr_streamer_windows.zip ./build/alvr_streamer*
+          cargo xtask build-launcher --platform windows --ci
+          zip -r9X artifacts/alvr_launcher_windows.zip ./build/alvr_launcher*
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: Patched ALVR Windows
+          path: ./artifacts/*
